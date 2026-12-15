@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vonny — Vonage Video Connector + Gemini Live Meeting Assistant</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://video.standard.vonage.com/v2/js/opentok.min.js"></script>
+</head>
+<body>
+    <!-- Progressive enhancement notice when Chrome WebMCP isn't enabled -->
+    <div id="webmcpBanner" class="notice-banner" hidden>
+        <span>
+            <strong>WebMCP Notice:</strong> Your browser doesn't expose <code>document.modelContext</code> yet.
+            Vonny's tools still run via Vonage Signaling—to inspect native WebMCP tools, enable
+            <code>chrome://flags/#enable-webmcp-testing</code> or register this Codespace URL for the Chrome WebMCP Origin Trial (see README).
+        </span>
+        <button type="button" id="dismissBannerBtn" class="btn-ghost" aria-label="Dismiss notice">✕</button>
+    </div>
+
+    <div class="app-shell">
+        <header class="top-bar">
+            <div class="brand">
+                <h1>Vonny Meeting Assistant</h1>
+                <span id="agentBadge" class="badge badge-offline">OFFLINE</span>
+                <span id="webmcpBadge" class="badge badge-muted">WebMCP: checking…</span>
+            </div>
+
+            <div class="top-actions">
+                <button type="button" id="copyInviteBtn" class="btn-secondary" hidden>Copy Meeting Link</button>
+                <!-- Zero-JS HTML/CSS native dialog invoker -->
+                <button type="button" class="btn-secondary" commandfor="guideDialog" command="show-modal">
+                    Prompts &amp; Tools Guide
+                </button>
+            </div>
+        </header>
+
+        <!-- Join & Connector Controls -->
+        <section class="control-bar">
+            <div class="control-group">
+                <input type="text" id="displayNameInput" value="Host" placeholder="Your Name" aria-label="Display Name">
+                <button type="button" id="joinBtn">Start / Join Meeting</button>
+                <button type="button" id="cameraToggleBtn" class="btn-secondary" disabled>Cam On</button>
+                <button type="button" id="micToggleBtn" class="btn-secondary" disabled>Mic On</button>
+                <button type="button" id="screenShareBtn" class="btn-secondary" disabled>Share Screen</button>
+            </div>
+
+            <div class="control-group">
+                <button type="button" id="connectorBtn" disabled>Add Vonny (AI Agent)</button>
+                <button type="button" id="wakeSleepBtn" class="btn-secondary" disabled>Wake Now</button>
+                <label class="inline-field">
+                    <span>Wake word:</span>
+                    <input type="text" id="wakeWordInput" value="Hey Vonny" size="12">
+                </label>
+                <label class="inline-check">
+                    <input type="checkbox" id="robotVoiceToggle">
+                    <span>Robot Voice</span>
+                </label>
+            </div>
+        </section>
+
+        <p id="statusMsg" class="status-line">Enter your name and click "Start / Join Meeting" to create or join a session.</p>
+
+        <!-- Accessible Turn-by-Turn Poll Banner -->
+        <section id="pollTurnBanner" class="poll-turn-banner" hidden aria-live="polite">
+            <div class="poll-turn-header">
+                <strong id="pollTurnTitle">Your turn to vote!</strong>
+                <span id="pollTurnCountdown" class="mono">5s</span>
+            </div>
+            <p id="pollTurnHint">Say your option number, hold up fingers to your camera, or click an option below:</p>
+            <div id="pollVoteButtons" class="btn-row"></div>
+        </section>
+
+        <!-- Main Workspace: Video Stage + Meeting Board -->
+        <main class="workspace">
+            <section class="stage-column">
+                <div class="vonny-card">
+                    <div class="card-header">
+                        <h2>Vonny (Video Connector)</h2>
+                        <span id="vonnySubLabel" class="muted">Not connected</span>
+                    </div>
+                    <div id="vonnyStage" class="video-tile vonny-stage">
+                        <span id="vonnyPlaceholder" class="placeholder">
+                            Click "Add Vonny (AI Agent)" after joining to stream the live Kaomoji agent.
+                        </span>
+                    </div>
+                </div>
+
+                <div class="participants-card">
+                    <div class="card-header">
+                        <h2>Meeting Room</h2>
+                        <span id="sessionIdPill" class="mono muted">No active session</span>
+                    </div>
+                    <div id="videoGrid" class="participant-grid"></div>
+                </div>
+
+                <div class="transcript-card">
+                    <div class="card-header">
+                        <h2>Live Activity &amp; Transcript</h2>
+                    </div>
+                    <div id="transcriptLog" class="transcript-log" aria-live="polite"></div>
+                </div>
+            </section>
+
+            <aside class="board-column">
+                <div class="board-card">
+                    <div class="card-header">
+                        <h2>Shared Meeting Board</h2>
+                        <button type="button" id="exportRecapBtn" class="btn-secondary btn-sm" disabled>
+                            Export Recap (.md)
+                        </button>
+                    </div>
+
+                    <!-- Synced Countdown Timer -->
+                    <div id="timerBox" class="timer-box" hidden>
+                        <div>
+                            <span id="timerLabel" class="muted">Timer</span>
+                            <div id="timerDisplay" class="timer-digits mono">00:00</div>
+                        </div>
+                        <button type="button" id="stopTimerBtn" class="btn-danger btn-sm">Stop</button>
+                    </div>
+
+                    <!-- Live Poll Results -->
+                    <div id="pollCard" class="poll-card" hidden>
+                        <div class="card-header">
+                            <h3 id="pollQuestion">Poll</h3>
+                            <span id="pollStatusBadge" class="badge badge-muted">ACTIVE</span>
+                        </div>
+                        <div id="pollResults" class="poll-results"></div>
+                    </div>
+
+                    <!-- Manual Quick Controls (same WebMCP tools) -->
+                    <form id="addNoteForm" class="quick-form">
+                        <select id="noteTypeSelect" aria-label="Item type">
+                            <option value="task">Action Item</option>
+                            <option value="note">Sticky Note</option>
+                        </select>
+                        <input type="text" id="noteTextInput" placeholder="Add a note or task..." required>
+                        <button type="submit" id="addNoteBtn" disabled>Add</button>
+                    </form>
+
+                    <div class="board-toolbar">
+                        <button type="button" id="snapPhotoBtn" class="btn-secondary btn-sm" disabled>
+                            Snap Board Photo
+                        </button>
+                        <button type="button" id="quickPollBtn" class="btn-secondary btn-sm" disabled>
+                            Quick Sample Poll
+                        </button>
+                    </div>
+
+                    <!-- Sticky Notes & Action Items -->
+                    <div class="board-section">
+                        <h3>Notes &amp; Action Items</h3>
+                        <ul id="boardItemsList" class="board-items">
+                            <li class="empty-state">No notes yet. Ask Vonny to add one or type above.</li>
+                        </ul>
+                    </div>
+
+                    <!-- Captured Photos -->
+                    <div class="board-section">
+                        <h3>Captured Snapshots</h3>
+                        <div id="boardPhotosGrid" class="photos-grid">
+                            <p class="empty-state">Hold something up or share a screen and say "Save this to the board."</p>
+                        </div>
+                    </div>
+
+                    <!-- Take-Home Companion Board QR -->
+                    <div id="qrSection" class="qr-card" hidden>
+                        <div id="qrContainer" class="qr-box"></div>
+                        <div class="qr-info">
+                            <h3>Companion Board</h3>
+                            <p class="muted">Scan to follow notes, photos, and export the Markdown recap on your phone.</p>
+                            <a id="boardDirectLink" href="#" target="_blank" rel="noopener">Open Companion Board ↗</a>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+        </main>
+    </div>
+
+    <!-- Pure HTML + CSS Modal Guide (no JavaScript required) -->
+    <dialog id="guideDialog" class="guide-dialog" closedby="any">
+        <header class="dialog-header">
+            <h2>How to Use Vonny</h2>
+            <button type="button" class="btn-ghost" commandfor="guideDialog" command="close" aria-label="Close guide">✕</button>
+        </header>
+
+        <div class="dialog-body">
+            <section>
+                <h3>1. Wake &amp; Sleep (System 1 Decisions API)</h3>
+                <ul>
+                    <li><strong>Wake Word:</strong> Say <em>"Hey Vonny"</em> (or your custom wake word) to open Gemini 4 Live.</li>
+                    <li><strong>Hand Gesture:</strong> Wave or raise an open hand clearly toward your camera.</li>
+                    <li><strong>Put to Sleep:</strong> Say <em>"Thanks"</em>, <em>"That's it for now"</em>, or <em>"Go to sleep"</em>—or stay silent for 20 seconds.</li>
+                    <li><strong>Zero-Wake Quick Actions:</strong> Even while Vonny is asleep <code>( - _ - ) zZZ</code>, try saying <em>"Save this to the board"</em> or <em>"Check off [task name]"</em>—Gemini Decisions API runs them instantly without waking Gemini Live.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h3>2. Sayings &amp; Scenarios to Try</h3>
+                <ul>
+                    <li><em>"Hey Vonny, add an action item for Alex to finalize the slide deck."</em></li>
+                    <li><em>"Hey Vonny, what am I holding up? Add it as a sticky note and snap a photo for the board."</em></li>
+                    <li><em>"Hey Vonny, start a 2-minute brainstorm timer."</em></li>
+                    <li><em>"Hey Vonny, launch a poll: Where should we go for team lunch? Tacos, Ramen, or Pizza."</em> (Each person gets a 5s turn—speak your choice, hold up 1–3 fingers, or click.)</li>
+                    <li><em>"Hey Vonny, do some deep research on the latest WebMCP browser support and pin a summary to the board."</em> (Vonny pauses listening while researching and comes back with the answer!)</li>
+                </ul>
+            </section>
+
+            <section>
+                <h3>3. Registered WebMCP Tools</h3>
+                <dl class="tool-list">
+                    <dt><code>add_sticky_note</code></dt>
+                    <dd>Adds a sticky note or assigned action item to the shared session board.</dd>
+                    <dt><code>complete_action_item</code></dt>
+                    <dd>Checks off an open action item (also works while asleep via Decisions API).</dd>
+                    <dt><code>capture_board_photo</code></dt>
+                    <dd>Grabs a screenshare or camera frame via Vonage <code>getImgData()</code> and pins it to the board.</dd>
+                    <dt><code>start_countdown_timer</code> / <code>stop_timer</code></dt>
+                    <dd>Starts or clears a room-wide synced countdown timer.</dd>
+                    <dt><code>launch_poll</code></dt>
+                    <dd>Starts an accessible turn-by-turn voice + finger-count + click poll powered by Decisions API.</dd>
+                    <dt><code>deep_research</code> / <code>go_to_sleep</code></dt>
+                    <dd>Built-in agent lifecycle tools for paused-mic research and low-cost sleep mode.</dd>
+                </dl>
+            </section>
+        </div>
+
+        <footer class="dialog-footer">
+            <button type="button" commandfor="guideDialog" command="close">Got it</button>
+        </footer>
+    </dialog>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>

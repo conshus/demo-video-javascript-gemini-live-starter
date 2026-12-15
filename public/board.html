@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Companion Meeting Board — Vonny</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://video.standard.vonage.com/v2/js/opentok.min.js"></script>
+</head>
+<body class="companion-page">
+    <div id="webmcpBanner" class="notice-banner" hidden>
+        <span>
+            <strong>WebMCP Notice:</strong> Enable <code>chrome://flags/#enable-webmcp-testing</code>
+            or the Origin Trial to invoke this board's WebMCP tools from Chrome DevTools.
+        </span>
+        <button type="button" id="dismissBannerBtn" class="btn-ghost" aria-label="Dismiss notice">✕</button>
+    </div>
+
+    <div class="companion-shell">
+        <header class="top-bar">
+            <div class="brand">
+                <h1>Companion Board</h1>
+                <span id="connectionBadge" class="badge badge-muted">Connecting…</span>
+            </div>
+            <button type="button" id="exportRecapBtn" class="btn-secondary">Export Recap (.md)</button>
+        </header>
+
+        <p id="statusMsg" class="status-line">Syncing live meeting board…</p>
+
+        <section id="timerBox" class="timer-box" hidden>
+            <div>
+                <span id="timerLabel" class="muted">Timer</span>
+                <div id="timerDisplay" class="timer-digits mono">00:00</div>
+            </div>
+        </section>
+
+        <section id="pollCard" class="poll-card" hidden>
+            <div class="card-header">
+                <h2 id="pollQuestion">Poll</h2>
+                <span id="pollStatusBadge" class="badge badge-muted">ACTIVE</span>
+            </div>
+            <div id="pollResults" class="poll-results"></div>
+        </section>
+
+        <section class="board-card">
+            <form id="addNoteForm" class="quick-form">
+                <select id="noteTypeSelect" aria-label="Item type">
+                    <option value="task">Action Item</option>
+                    <option value="note">Sticky Note</option>
+                </select>
+                <input type="text" id="noteTextInput" placeholder="Add a note or task to the call…" required>
+                <button type="submit">Add</button>
+            </form>
+
+            <div class="board-section">
+                <h2>Notes &amp; Action Items</h2>
+                <ul id="boardItemsList" class="board-items">
+                    <li class="empty-state">Waiting for board items…</li>
+                </ul>
+            </div>
+
+            <div class="board-section">
+                <h2>Captured Snapshots</h2>
+                <div id="boardPhotosGrid" class="photos-grid">
+                    <p class="empty-state">No snapshots captured yet.</p>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script type="module" src="board.js"></script>
+</body>
+</html>
