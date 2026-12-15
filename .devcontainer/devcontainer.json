@@ -1,0 +1,34 @@
+{
+    "name": "Vonage Video Connector + Gemini Live Meeting Assistant",
+    "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
+    "hostRequirements": {
+        "cpus": 2
+    },
+    "waitFor": "onCreateCommand",
+    "updateContentCommand": "npm install",
+    "postCreateCommand": "npm install",
+    "postAttachCommand": "gh codespace ports visibility 3000:public -c $CODESPACE_NAME && node setup.js && npm start",
+    "customizations": {
+        "codespaces": {
+            "openFiles": [
+                "README.md",
+                "connector.js",
+                "lib/gemini.js"
+            ]
+        }
+    },
+    "portsAttributes": {
+        "3000": {
+            "label": "Application Server",
+            "onAutoForward": "openPreview",
+            "protocol": "http",
+            "visibility": "public"
+        }
+    },
+    "forwardPorts": [
+        3000
+    ],
+    "features": {
+        "ghcr.io/devcontainers/features/github-cli:1": {}
+    }
+}
