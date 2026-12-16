@@ -3,13 +3,18 @@
  * Both Chrome WebMCP (`document.modelContext`) and Gemini 4 Live share these exact schemas.
  */
 export function createMeetingTools({
-  sessionId,
+  sessionId = null,
+  getSessionId = () => sessionId,
   getUserName = () => 'Participant',
   onCapturePhoto = null,
   boardOnly = false,
 }) {
   async function postBoardAction(tool, args) {
-    const res = await fetch(`/api/board/${encodeURIComponent(sessionId)}/action`, {
+    const activeSessionId = getSessionId();
+    if (!activeSessionId) {
+      return { ok: false, error: 'Join or start a meeting before running board tools.' };
+    }
+    const res = await fetch(`/api/board/${encodeURIComponent(activeSessionId)}/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tool, args: { ...args, source: getUserName() } }),

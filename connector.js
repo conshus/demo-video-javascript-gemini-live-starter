@@ -382,7 +382,7 @@ export async function startConnector({
 
     startKaomojiLoop();
     startWakeGateLoop();
-    setAgentState('SLEEPING', `SAY "${ctx.wakeWord.toUpperCase()}" OR WAVE`);
+    setAgentState('SLEEPING', `"${ctx.wakeWord.toUpperCase()}" OR WAVE`);
 
     console.log(`[Connector] Vonny joined session ${sessionId} (SLEEPING / System 1 active)`);
     return getConnectorStatus(sessionId);
@@ -587,7 +587,7 @@ export async function putToSleep(ctx = active, reason = 'Sleeping') {
   }
 
   ctx.agentState = 'SLEEPING';
-  ctx.statusLabel = `SAY "${ctx.wakeWord.toUpperCase()}" OR WAVE`;
+  ctx.statusLabel = `"${ctx.wakeWord.toUpperCase()}" OR WAVE`;
 
   await emitSignal(ctx.sessionId, 'agent_state', {
     state: 'SLEEPING',
@@ -936,7 +936,7 @@ export async function runAccessiblePoll(ctx = active, poll) {
   await emitSignal(ctx.sessionId, 'board_update', getBoardSnapshot(ctx.sessionId));
 
   ctx.agentState = ctx.liveSession ? 'LISTENING' : 'SLEEPING';
-  ctx.statusLabel = ctx.liveSession ? 'POLL COMPLETE' : `SAY "${ctx.wakeWord.toUpperCase()}" OR WAVE`;
+  ctx.statusLabel = ctx.liveSession ? 'POLL COMPLETE' : `"${ctx.wakeWord.toUpperCase()}" OR WAVE`;
   ctx.lastActivityAt = Date.now();
 
   await emitSignal(ctx.sessionId, 'agent_state', {

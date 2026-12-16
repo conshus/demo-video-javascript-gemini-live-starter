@@ -248,30 +248,12 @@ ui.joinBtn.addEventListener('click', async () => {
 
     await connectAndPublish({ applicationId, sessionId, token, name });
 
-    // Register WebMCP tools locally and push JSON Schemas to server for Gemini Live
-    const tools = createMeetingTools({
-      sessionId,
-      getUserName: () => ui.displayNameInput.value.trim() || 'Participant',
-      onCapturePhoto: capturePhotoAndUpload,
-      boardOnly: false,
-    });
-
-    const mcpStatus = registerWebMcpTools(tools);
-    if (mcpStatus.supported) {
-      ui.webmcpBadge.textContent = `WebMCP: Active (${mcpStatus.apiName})`;
-      ui.webmcpBadge.className = 'badge badge-listening';
-    } else {
-      ui.webmcpBadge.textContent = 'WebMCP: Signaling Fallback';
-      ui.webmcpBadge.className = 'badge badge-muted';
-      ui.webmcpBanner.hidden = false;
-    }
-
     await fetch('/api/webmcp/tools', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         sessionId,
-        tools: toGeminiFunctionDeclarations(tools),
+        tools: toGeminiFunctionDeclarations(meetingTools),
       }),
     });
 
@@ -630,7 +612,7 @@ ui.connectorBtn.addEventListener('click', async () => {
       isConnectorActive = true;
       ui.connectorBtn.textContent = 'Remove Vonny';
       ui.connectorBtn.classList.add('btn-danger');
-      updateAgentBadge(data.state, `Say "${data.wakeWord}" or wave`);
+      updateAgentBadge(data.state, `"${data.wakeWord}" or wave`);
       setStatus(`Vonny joined in low-cost SLEEPING mode. Say "${data.wakeWord}" or wave to wake!`);
     }
   } catch (err) {
@@ -940,6 +922,31 @@ function renderTimerTick() {
 }
 
 setInterval(renderTimerTick, 500);
+
+// Run immediately on page load (ES module scripts are deferred until DOM is parsed)
+const meetingTools = createMeetingTools({
+  getSessionId: () => currentSessionId,
+  getUserName: () => ui.displayNameInput.value.trim() || 'Participant',
+  onCapturePhoto: capturePhotoAndUpload,
+  boardOnly: false,
+});
+
+function initWebMcp() {
+  const mcpStatus = registerWebMcpTools(meetingTools);
+  if (mcpStatus.supported) {
+    console.log('WebMCP supported:', mcpStatus);
+    ui.webmcpBadge.textContent = `WebMCP: Active (${mcpStatus.apiName})`;
+    ui.webmcpBadge.className = 'badge badge-listening';
+    ui.webmcpBanner.hidden = true;
+  } else {
+    console.log('WebMCP not supported:', mcpStatus);
+    ui.webmcpBadge.textContent = 'WebMCP: Signaling Fallback';
+    ui.webmcpBadge.className = 'badge badge-muted';
+    ui.webmcpBanner.hidden = false;
+  }
+}
+
+initWebMcp();
 
 // Clean up Vonny only if this tab is the last human participant closing out
 window.addEventListener('beforeunload', () => {

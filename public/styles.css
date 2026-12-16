@@ -31,6 +31,10 @@
     box-sizing: border-box;
 }
 
+[hidden] {
+    display: none !important;
+}
+
 body {
     margin: 0;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -45,7 +49,7 @@ body {
 
 .muted {
     color: var(--muted);
-    font-size: 0.875rem;
+    font-size: 0.75rem;
 }
 
 .notice-banner {
@@ -352,7 +356,7 @@ button:disabled {
 }
 
 .vonny-stage {
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 4 / 3;
     max-height: 360px;
     width: 100%;
 }
@@ -535,6 +539,10 @@ button:disabled {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
     gap: 10px;
+}
+
+.photos-grid .empty-state {
+    grid-column: 1 / -1; margin: 0;
 }
 
 .photo-card {
