@@ -295,6 +295,12 @@ button:disabled {
     gap: 16px;
 }
 
+#meeting-streams {
+    position: relative;
+    /* display: flex; */
+    min-height: 300px;
+}
+
 .vonny-card,
 .participants-card,
 .transcript-card,
@@ -303,6 +309,20 @@ button:disabled {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 14px;
+}
+
+.vonny-card {
+    position: absolute;
+    width: 35%;
+    left: 50%;
+    bottom: 0;
+    margin: auto;
+    transform: translate(-50%, 0);
+    z-index: 1000;
+}
+
+.participants-card {
+    min-height: 300px;
 }
 
 .card-header {

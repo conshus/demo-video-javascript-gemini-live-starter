@@ -6,6 +6,7 @@
     <title>Vonny — Vonage Video Connector + Gemini Live Meeting Assistant</title>
     <link rel="stylesheet" href="styles.css">
     <script src="https://video.standard.vonage.com/v2/js/opentok.min.js"></script>
+    <meta http-equiv="origin-trial" content="">
 </head>
 <body>
     <!-- Progressive enhancement notice when Chrome WebMCP isn't enabled -->
@@ -74,26 +75,26 @@
         <!-- Main Workspace: Video Stage + Meeting Board -->
         <main class="workspace">
             <section class="stage-column">
-                <div class="vonny-card">
-                    <div class="card-header">
-                        <h2>Vonny (Video Connector)</h2>
-                        <span id="vonnySubLabel" class="muted">Not connected</span>
+                <div id="meeting-streams">
+                    <div class="vonny-card">
+                        <div class="card-header">
+                            <h2>Vonny (Video Connector)</h2>
+                            <span id="vonnySubLabel" class="muted">Not connected</span>
+                        </div>
+                        <div id="vonnyStage" class="video-tile vonny-stage">
+                            <span id="vonnyPlaceholder" class="placeholder">
+                                Click "Add Vonny (AI Agent)" after joining to stream the live Kaomoji agent.
+                            </span>
+                        </div>
                     </div>
-                    <div id="vonnyStage" class="video-tile vonny-stage">
-                        <span id="vonnyPlaceholder" class="placeholder">
-                            Click "Add Vonny (AI Agent)" after joining to stream the live Kaomoji agent.
-                        </span>
+                    <div class="participants-card">
+                        <div class="card-header">
+                            <h2>Meeting Room</h2>
+                            <span id="sessionIdPill" class="mono muted">No active session</span>
+                        </div>
+                        <div id="videoGrid" class="participant-grid"></div>
                     </div>
                 </div>
-
-                <div class="participants-card">
-                    <div class="card-header">
-                        <h2>Meeting Room</h2>
-                        <span id="sessionIdPill" class="mono muted">No active session</span>
-                    </div>
-                    <div id="videoGrid" class="participant-grid"></div>
-                </div>
-
                 <div class="transcript-card">
                     <div class="card-header">
                         <h2>Live Activity &amp; Transcript</h2>
@@ -101,7 +102,6 @@
                     <div id="transcriptLog" class="transcript-log" aria-live="polite"></div>
                 </div>
             </section>
-
             <aside class="board-column">
                 <div class="board-card">
                     <div class="card-header">
