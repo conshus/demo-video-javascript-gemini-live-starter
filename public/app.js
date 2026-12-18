@@ -10,6 +10,7 @@ const ui = {
   dismissBannerBtn: document.getElementById('dismissBannerBtn'),
   webmcpBadge: document.getElementById('webmcpBadge'),
   agentBadge: document.getElementById('agentBadge'),
+  modelBadge: document.getElementById('modelBadge'),
   copyInviteBtn: document.getElementById('copyInviteBtn'),
   displayNameInput: document.getElementById('displayNameInput'),
   joinBtn: document.getElementById('joinBtn'),
@@ -18,6 +19,7 @@ const ui = {
   screenShareBtn: document.getElementById('screenShareBtn'),
   connectorBtn: document.getElementById('connectorBtn'),
   wakeSleepBtn: document.getElementById('wakeSleepBtn'),
+  modeBtns: document.querySelectorAll('.mode-btn'),
   wakeWordInput: document.getElementById('wakeWordInput'),
   robotVoiceToggle: document.getElementById('robotVoiceToggle'),
   statusMsg: document.getElementById('statusMsg'),
@@ -26,11 +28,15 @@ const ui = {
   pollTurnHint: document.getElementById('pollTurnHint'),
   pollTurnCountdown: document.getElementById('pollTurnCountdown'),
   pollVoteButtons: document.getElementById('pollVoteButtons'),
+  vonnyPip: document.getElementById('vonnyPip'),
   vonnyStage: document.getElementById('vonnyStage'),
   vonnyPlaceholder: document.getElementById('vonnyPlaceholder'),
   vonnySubLabel: document.getElementById('vonnySubLabel'),
   sessionIdPill: document.getElementById('sessionIdPill'),
   videoGrid: document.getElementById('videoGrid'),
+  roomEmptyHint: document.getElementById('roomEmptyHint'),
+  captionModeHint: document.getElementById('captionModeHint'),
+  rollingCaptions: document.getElementById('rollingCaptions'),
   transcriptLog: document.getElementById('transcriptLog'),
   exportRecapBtn: document.getElementById('exportRecapBtn'),
   timerBox: document.getElementById('timerBox'),
@@ -60,17 +66,47 @@ let currentSessionId = urlParams.get('sessionId') || null;
 let session = null;
 let publisher = null;
 let screenPublisher = null;
+let vonnySubscriber = null;
 let isJoined = false;
 let isCamOn = true;
 let isMicOn = true;
 let isConnectorActive = false;
 let currentAgentState = 'OFFLINE';
+let selectedModelPreference = 'auto';
 let latestBoard = null;
 let activePollTurn = null;
+let lastCaptionSeq = 0;
 
-// Track connected human subscribers & connections for deterministic photo capture & clean teardown
-const subscribersByStreamId = new Map(); // streamId -> { subscriber, isScreenShare, connectionId }
-const humanConnections = new Map();      // connectionId -> creationTime
+// Track connected human subscribers & connections for targeted photo capture & clean teardown
+const subscribersByStreamId = new Map();
+const humanConnections = new Map();
+
+function renderRollingCaptions(rows) {
+  ui.rollingCaptions.innerHTML = '';
+  if (!rows || rows.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'caption-placeholder';
+    empty.textContent = 'Live spoken captions will appear here when Vonny wakes up.';
+    ui.rollingCaptions.appendChild(empty);
+    return;
+  }
+
+  for (const row of rows) {
+    const line = document.createElement('div');
+    line.className = `caption-row caption-${row.source === 'user' ? 'user' : 'model'}`;
+
+    const tag = document.createElement('span');
+    tag.className = 'caption-speaker';
+    tag.textContent = row.speakerName || (row.source === 'user' ? 'Room' : 'Vonny');
+
+    const txt = document.createElement('span');
+    txt.textContent = row.text;
+
+    line.appendChild(tag);
+    line.appendChild(txt);
+    ui.rollingCaptions.appendChild(line);
+  }
+}
 
 ui.dismissBannerBtn.addEventListener('click', () => {
   ui.webmcpBanner.hidden = true;
@@ -100,11 +136,63 @@ function parseMeta(raw) {
   }
 }
 
-function updateAgentBadge(state, label = '') {
+function syncModeButtons(pref) {
+  selectedModelPreference = pref || 'auto';
+  ui.modeBtns.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === selectedModelPreference);
+  });
+}
+
+function updateAgentBadge(
+  state,
+  label = '',
+  { activeModel = null, routingMeta = null, modelPreference = null } = {}
+) {
   currentAgentState = state;
   ui.agentBadge.textContent = state;
   ui.agentBadge.className = `badge badge-${state.toLowerCase()}`;
   ui.vonnySubLabel.textContent = label || state;
+
+  if (modelPreference) {
+    syncModeButtons(modelPreference);
+  }
+
+  if (activeModel) {
+    const isDuplex = activeModel === 'gemini-live-duplex-1';
+    const shortName = isDuplex ? 'DUPLEX 1' : 'LIVE 1';
+    let suffix = '';
+    if (
+      routingMeta?.source === 'auto' &&
+      typeof routingMeta.confidence === 'number' &&
+      routingMeta.confidence > 0
+    ) {
+      suffix = ` · AUTO ${Math.round(routingMeta.confidence * 100)}%`;
+    } else if (routingMeta?.source === 'escalated') {
+      suffix = ' · ESCALATED';
+    } else if (routingMeta?.source === 'manual') {
+      suffix = ' · MANUAL';
+    }
+
+    ui.modelBadge.textContent = `${shortName}${suffix}`;
+    ui.modelBadge.className = `badge ${isDuplex ? 'badge-duplex' : 'badge-live1'}`;
+    ui.modelBadge.hidden = false;
+    ui.captionModeHint.textContent = isDuplex
+      ? 'Full-duplex overlapping captions active'
+      : 'Turn-based live captions active';
+  } else if (isConnectorActive) {
+    ui.modelBadge.textContent =
+      selectedModelPreference === 'auto'
+        ? 'ROUTER: AUTO (DECISION 2)'
+        : selectedModelPreference === 'gemini-live-duplex-1'
+          ? 'NEXT: DUPLEX 1'
+          : 'NEXT: LIVE 1';
+    ui.modelBadge.className = 'badge badge-muted';
+    ui.modelBadge.hidden = false;
+    ui.captionModeHint.textContent = 'Rolling Captions ready';
+  } else {
+    ui.modelBadge.hidden = true;
+    ui.captionModeHint.textContent = 'Rolling Captions ready';
+  }
 
   if (isConnectorActive) {
     ui.wakeSleepBtn.disabled = false;
@@ -136,46 +224,85 @@ function pngBase64ToJpegBase64(rawPngBase64) {
 }
 
 /**
- * Captures a frame from the active screenshare (if any) or local camera via Vonage `getImgData()`,
- * uploads it to `/api/uploads/:sessionId`, and pins the hosted URL to the shared board.
+ * Captures a frame via Vonage `getImgData()`—honoring server-targeted `captureTarget`
+ * (the requesting speaker's streamId or active screenshare) before falling back to local/remote feeds.
  */
-async function capturePhotoAndUpload({ caption = 'Board Snapshot', target = 'auto' } = {}) {
-  if (!currentSessionId) throw new Error('Not in a session');
+async function capturePhotoAndUpload({
+  caption = 'Board Snapshot',
+  target = 'auto',
+  captureTarget = null,
+  requestedBy = null,
+} = {}) {
+  if (!currentSessionId) throw new Error('Join a meeting first to capture a photo.');
 
   let rawBase64 = null;
-  let capturedSource = ui.displayNameInput.value.trim() || 'Participant';
+  let capturedSource =
+    captureTarget?.name || requestedBy?.name || ui.displayNameInput.value.trim() || 'Participant';
 
-  // 1. Prefer active screenshare when target is 'auto' or 'screenshare'
-  if (target !== 'camera') {
+  // 1. Exact streamId targeting from server Active Speaker / Screenshare resolver
+  if (captureTarget?.streamId) {
+    if (screenPublisher?.stream?.streamId === captureTarget.streamId) {
+      rawBase64 = screenPublisher.getImgData();
+      capturedSource = captureTarget.name || `${ui.displayNameInput.value.trim() || 'Participant'} (Screen)`;
+    } else if (publisher?.stream?.streamId === captureTarget.streamId) {
+      if (isCamOn) {
+        rawBase64 = publisher.getImgData();
+        capturedSource = captureTarget.name || ui.displayNameInput.value.trim() || 'Participant';
+      } else {
+        return {
+          ok: false,
+          error: `${capturedSource}'s camera is turned off, so no photo could be captured.`,
+        };
+      }
+    } else if (subscribersByStreamId.has(captureTarget.streamId)) {
+      const entry = subscribersByStreamId.get(captureTarget.streamId);
+      rawBase64 = entry.subscriber.getImgData();
+      capturedSource = captureTarget.name || entry.name || 'Participant';
+    }
+  }
+
+  // 2. General fallback (e.g., manual "Snap Board Photo" button or missing target)
+  if (!rawBase64 && target !== 'camera') {
     if (screenPublisher) {
       rawBase64 = screenPublisher.getImgData();
-      capturedSource = `${capturedSource} (Screen)`;
+      capturedSource = `${ui.displayNameInput.value.trim() || 'Participant'} (Screen)`;
     } else {
       for (const entry of subscribersByStreamId.values()) {
         if (entry.isScreenShare) {
           rawBase64 = entry.subscriber.getImgData();
-          capturedSource = 'Shared Screen';
+          capturedSource = entry.name || 'Shared Screen';
           break;
         }
       }
     }
   }
 
-  // 2. Fall back to local camera publisher
   if (!rawBase64 && publisher && isCamOn) {
     rawBase64 = publisher.getImgData();
+    capturedSource = ui.displayNameInput.value.trim() || 'Participant';
   }
 
-  // 3. Fall back to any remote human camera
   if (!rawBase64) {
     for (const entry of subscribersByStreamId.values()) {
       rawBase64 = entry.subscriber.getImgData();
-      if (rawBase64) break;
+      if (rawBase64) {
+        capturedSource = entry.name || 'Participant';
+        break;
+      }
     }
   }
 
   if (!rawBase64) {
     return { ok: false, error: 'No active camera or screenshare available to capture.' };
+  }
+
+  // Attribute both the screen owner and requester when someone snaps another person's screenshare
+  if (
+    captureTarget?.isScreenShare &&
+    requestedBy?.name &&
+    !capturedSource.toLowerCase().includes(requestedBy.name.toLowerCase())
+  ) {
+    capturedSource = `${capturedSource} (saved by ${requestedBy.name})`;
   }
 
   const jpegDataUrl = await pngBase64ToJpegBase64(rawBase64);
@@ -191,22 +318,20 @@ async function capturePhotoAndUpload({ caption = 'Board Snapshot', target = 'aut
 
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Upload failed');
-  return { ok: true, photoUrl: data.photo.url, caption: data.photo.caption };
+  return {
+    ok: true,
+    photoUrl: data.photo.url,
+    caption: data.photo.caption,
+    capturedBy: capturedSource,
+  };
 }
 
 /**
- * Deterministic leader check so only ONE browser uploads a photo when Vonny broadcasts
- * `capture_board_photo` to a multi-participant room.
+ * Deterministic oldest-connection election used only as a fallback when no specific
+ * `captureTarget.connectionId` is present.
  */
-function shouldThisClientHandleCapture() {
-  if (screenPublisher) return true;
+function isLeaderClient() {
   if (!session?.connection) return false;
-
-  // If someone else is sharing their screen, let their browser handle it
-  for (const entry of subscribersByStreamId.values()) {
-    if (entry.isScreenShare) return false;
-  }
-
   const myConnId = session.connection.connectionId;
   const myTime = session.connection.creationTime ?? Number.MAX_SAFE_INTEGER;
 
@@ -218,6 +343,55 @@ function shouldThisClientHandleCapture() {
   }
   return true;
 }
+
+/**
+ * Ensures strictly ONE browser handles a broadcasted `capture_board_photo` signal:
+ * - If the server resolved a `captureTarget.connectionId` that is currently in the room,
+ *   ONLY that stream's owner captures their crisp local feed.
+ * - Otherwise falls back to the deterministic room leader.
+ */
+function shouldThisClientHandleCapture(captureTarget = null) {
+  const myConnId = session?.connection?.connectionId;
+  if (!myConnId) return false;
+
+  if (captureTarget?.connectionId && humanConnections.has(captureTarget.connectionId)) {
+    return captureTarget.connectionId === myConnId;
+  }
+
+  if (screenPublisher) return true;
+  for (const entry of subscribersByStreamId.values()) {
+    if (entry.isScreenShare) return false;
+  }
+  return isLeaderClient();
+}
+
+function clearVonnyStageDom() {
+  ui.vonnyStage.querySelectorAll('.OT_subscriber, .OT_root').forEach((el) => el.remove());
+  ui.vonnyPlaceholder.hidden = false;
+}
+
+// --- Register WebMCP tools immediately on page load (ES modules are deferred until DOM is parsed) ---
+const meetingTools = createMeetingTools({
+  getSessionId: () => currentSessionId,
+  getUserName: () => ui.displayNameInput.value.trim() || 'Participant',
+  onCapturePhoto: capturePhotoAndUpload,
+  boardOnly: false,
+});
+
+function initWebMcp() {
+  const mcpStatus = registerWebMcpTools(meetingTools);
+  if (mcpStatus.supported) {
+    ui.webmcpBadge.textContent = `WebMCP: Active (${mcpStatus.apiName})`;
+    ui.webmcpBadge.className = 'badge badge-listening';
+    ui.webmcpBanner.hidden = true;
+  } else {
+    ui.webmcpBadge.textContent = 'WebMCP: Signaling Fallback';
+    ui.webmcpBadge.className = 'badge badge-muted';
+    ui.webmcpBanner.hidden = false;
+  }
+}
+
+initWebMcp();
 
 // 1. Start / Join or Leave Meeting
 ui.joinBtn.addEventListener('click', async () => {
@@ -257,21 +431,20 @@ ui.joinBtn.addEventListener('click', async () => {
       }),
     });
 
-    // Hydrate board + load companion QR code
     const boardRes = await fetch(`/api/board/${encodeURIComponent(sessionId)}`);
     if (boardRes.ok) {
       renderBoard(await boardRes.json());
     }
     await loadCompanionQr(sessionId);
 
-    // Sync connector state if Vonny was already active in this room
     if (connectorStatus?.active) {
       isConnectorActive = true;
+      ui.vonnyPip.hidden = false;
       ui.connectorBtn.textContent = 'Remove Vonny';
       ui.connectorBtn.classList.add('btn-danger');
       if (connectorStatus.wakeWord) ui.wakeWordInput.value = connectorStatus.wakeWord;
       ui.robotVoiceToggle.checked = Boolean(connectorStatus.robotVoice);
-      updateAgentBadge(connectorStatus.state);
+      updateAgentBadge(connectorStatus.state, connectorStatus.label, connectorStatus);
     }
 
     isJoined = true;
@@ -299,30 +472,66 @@ ui.joinBtn.addEventListener('click', async () => {
 });
 
 async function connectAndPublish({ applicationId, sessionId, token, name }) {
-  session = OT.initSession(applicationId, sessionId);
+  // Defensive cleanup if a prior session handle somehow lingered
+  if (session) {
+    try {
+      session.off();
+      session.disconnect();
+    } catch {
+      // Ignore
+    }
+    session = null;
+  }
 
-  session.on('connectionCreated', (event) => {
+  subscribersByStreamId.clear();
+  humanConnections.clear();
+  vonnySubscriber = null;
+  lastCaptionSeq = 0;
+
+  session = OT.initSession(applicationId, sessionId);
+  const currentSession = session;
+
+  currentSession.on('connectionCreated', (event) => {
     const meta = parseMeta(event.connection.data);
     if (meta.role === 'publisher') {
       humanConnections.set(event.connection.connectionId, event.connection.creationTime);
     }
   });
 
-  session.on('connectionDestroyed', (event) => {
+  currentSession.on('connectionDestroyed', (event) => {
     humanConnections.delete(event.connection.connectionId);
   });
 
-  session.on('streamCreated', (event) => {
+  currentSession.on('streamCreated', (event) => {
+    if (session !== currentSession) return;
+
     const meta = parseMeta(event.stream.connection?.data);
     const isVonny = meta.role === 'video-connector';
     const isScreenShare = event.stream.videoType === 'screen';
+    const streamId = event.stream.streamId;
 
     if (isVonny) {
+      if (vonnySubscriber) {
+        try {
+          currentSession.unsubscribe(vonnySubscriber);
+        } catch {
+          // Ignore
+        }
+        vonnySubscriber = null;
+      }
+      clearVonnyStageDom();
+      ui.vonnyPip.hidden = false;
       ui.vonnyPlaceholder.hidden = true;
-      session.subscribe(
+      vonnySubscriber = currentSession.subscribe(
         event.stream,
         'vonnyStage',
-        { insertMode: 'append', width: '100%', height: '100%', showControls: false },
+        {
+          insertMode: 'append',
+          width: '100%',
+          height: '100%',
+          fitMode: 'contain',
+          showControls: false,
+        },
         (err) => {
           if (err) setStatus(`Could not subscribe to Vonny: ${err.message}`, true);
         }
@@ -330,18 +539,25 @@ async function connectAndPublish({ applicationId, sessionId, token, name }) {
       return;
     }
 
+    // Prevent duplicate tiles or double subscriptions for the same streamId
+    if (subscribersByStreamId.has(streamId)) return;
+    document.getElementById(`tile-${streamId}`)?.remove();
+
+    ui.roomEmptyHint.hidden = true;
+
+    const displayName = isScreenShare ? `${meta.name} (Screen)` : meta.name;
     const tile = document.createElement('div');
     tile.className = `video-tile ${isScreenShare ? 'screenshare-tile' : ''}`;
-    tile.id = `tile-${event.stream.streamId}`;
+    tile.id = `tile-${streamId}`;
     tile.dataset.connectionId = event.stream.connection.connectionId;
 
     const label = document.createElement('span');
     label.className = 'tile-label';
-    label.textContent = isScreenShare ? `${meta.name} (Screen)` : meta.name;
+    label.textContent = displayName;
     tile.appendChild(label);
     ui.videoGrid.appendChild(tile);
 
-    const subscriber = session.subscribe(
+    const subscriber = currentSession.subscribe(
       event.stream,
       tile,
       { insertMode: 'append', width: '100%', height: '100%' },
@@ -350,17 +566,20 @@ async function connectAndPublish({ applicationId, sessionId, token, name }) {
       }
     );
 
-    subscribersByStreamId.set(event.stream.streamId, {
+    subscribersByStreamId.set(streamId, {
       subscriber,
       isScreenShare,
+      name: displayName,
       connectionId: event.stream.connection.connectionId,
     });
   });
 
-  session.on('streamDestroyed', (event) => {
+  currentSession.on('streamDestroyed', (event) => {
     const meta = parseMeta(event.stream.connection?.data);
     if (meta.role === 'video-connector') {
-      ui.vonnyPlaceholder.hidden = false;
+      vonnySubscriber = null;
+      clearVonnyStageDom();
+      if (!isConnectorActive) ui.vonnyPip.hidden = true;
       return;
     }
     subscribersByStreamId.delete(event.stream.streamId);
@@ -368,27 +587,39 @@ async function connectAndPublish({ applicationId, sessionId, token, name }) {
   });
 
   // Real-time Vonage Signals from the server / Vonny
-  session.on('signal:agent_state', (event) => {
+  currentSession.on('signal:agent_state', (event) => {
     const data = JSON.parse(event.data);
-    updateAgentBadge(data.state, data.label);
+    updateAgentBadge(data.state, data.label, data);
   });
 
-  session.on('signal:board_update', (event) => {
+  currentSession.on('signal:board_update', (event) => {
     renderBoard(JSON.parse(event.data));
   });
 
-  session.on('signal:transcript', (event) => {
+  currentSession.on('signal:caption_state', (event) => {
+    const { seq, rows } = JSON.parse(event.data);
+    if (typeof seq === 'number' && seq < lastCaptionSeq) return;
+    lastCaptionSeq = seq ?? lastCaptionSeq;
+    renderRollingCaptions(rows);
+  });
+
+  currentSession.on('signal:transcript', (event) => {
     const { speaker, text } = JSON.parse(event.data);
     appendTranscript(speaker, text);
   });
 
-  session.on('signal:webmcp_call', async (event) => {
-    const { callId, tool, args, source } = JSON.parse(event.data);
-    appendTranscript('WebMCP', `${source} invoked ${tool}(${JSON.stringify(args || {})})`);
+  currentSession.on('signal:webmcp_call', async (event) => {
+    const { callId, tool, args, source, requestedBy, captureTarget } = JSON.parse(event.data);
+    const byNote = requestedBy?.name ? ` (requested by ${requestedBy.name})` : '';
+    appendTranscript('WebMCP', `${source} invoked ${tool}(${JSON.stringify(args || {})})${byNote}`);
 
-    if (tool === 'capture_board_photo' && shouldThisClientHandleCapture()) {
+    if (tool === 'capture_board_photo' && shouldThisClientHandleCapture(captureTarget)) {
       try {
-        const result = await capturePhotoAndUpload(args || {});
+        const result = await capturePhotoAndUpload({
+          ...(args || {}),
+          captureTarget,
+          requestedBy,
+        });
         await fetch('/api/webmcp/result', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -404,20 +635,29 @@ async function connectAndPublish({ applicationId, sessionId, token, name }) {
     }
   });
 
-  session.on('signal:poll_turn', (event) => {
-    const data = JSON.parse(event.data);
-    handlePollTurnSignal(data);
+  currentSession.on('signal:poll_turn', (event) => {
+    handlePollTurnSignal(JSON.parse(event.data));
   });
 
   await new Promise((resolve, reject) => {
-    session.connect(token, (err) => (err ? reject(err) : resolve()));
+    currentSession.connect(token, (err) => (err ? reject(err) : resolve()));
   });
 
-  // Create local camera tile
+  // Ensure our own connection is always registered in humanConnections
+  if (currentSession.connection) {
+    humanConnections.set(
+      currentSession.connection.connectionId,
+      currentSession.connection.creationTime
+    );
+  }
+
+  ui.roomEmptyHint.hidden = true;
+  document.getElementById('tile-local')?.remove();
+
   const localTile = document.createElement('div');
   localTile.className = 'video-tile local-tile';
   localTile.id = 'tile-local';
-  localTile.dataset.connectionId = session.connection.connectionId;
+  localTile.dataset.connectionId = currentSession.connection.connectionId;
   const localLabel = document.createElement('span');
   localLabel.className = 'tile-label';
   localLabel.textContent = `${name} (You)`;
@@ -434,51 +674,125 @@ async function connectAndPublish({ applicationId, sessionId, token, name }) {
   });
 
   await new Promise((resolve, reject) => {
-    session.publish(publisher, (err) => (err ? reject(err) : resolve()));
+    currentSession.publish(publisher, (err) => (err ? reject(err) : resolve()));
   });
 }
 
 async function leaveMeeting() {
-  if (screenPublisher && session) {
-    session.unpublish(screenPublisher);
-    screenPublisher.destroy();
+  ui.joinBtn.disabled = true;
+  setStatus('Leaving meeting...');
+
+  const oldSession = session;
+  session = null;
+
+  if (screenPublisher) {
+    try {
+      oldSession?.unpublish(screenPublisher);
+      screenPublisher.destroy();
+    } catch {
+      // Ignore
+    }
     screenPublisher = null;
   }
 
-  // Only stop Vonny automatically if we're the last human participant leaving
   if (isConnectorActive && humanConnections.size <= 1) {
-    await fetch('/api/connector/stop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: currentSessionId }),
-    });
+    try {
+      await fetch('/api/connector/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: currentSessionId }),
+      });
+    } catch {
+      // Ignore
+    }
     isConnectorActive = false;
   }
 
-  if (publisher && session) {
-    session.unpublish(publisher);
-    publisher.destroy();
+  if (publisher) {
+    try {
+      oldSession?.unpublish(publisher);
+      publisher.destroy();
+    } catch {
+      // Ignore
+    }
     publisher = null;
   }
-  if (session) {
-    session.disconnect();
-    session = null;
+
+  if (oldSession) {
+    // Explicitly unsubscribe every active subscriber before disconnecting
+    if (vonnySubscriber) {
+      try {
+        oldSession.unsubscribe(vonnySubscriber);
+      } catch {
+        // Ignore
+      }
+      vonnySubscriber = null;
+    }
+    for (const entry of subscribersByStreamId.values()) {
+      try {
+        oldSession.unsubscribe(entry.subscriber);
+      } catch {
+        // Ignore
+      }
+    }
+
+    // Await sessionDisconnected (with a 1.5s safety timeout) before stripping listeners & allowing rejoin
+    await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 1500);
+      oldSession.once('sessionDisconnected', done);
+      try {
+        oldSession.disconnect();
+      } catch {
+        done();
+      }
+    });
+
+    try {
+      oldSession.off();
+    } catch {
+      // Ignore
+    }
   }
 
   subscribersByStreamId.clear();
   humanConnections.clear();
-  ui.videoGrid.innerHTML = '';
-  ui.vonnyPlaceholder.hidden = false;
+  vonnySubscriber = null;
+  lastCaptionSeq = 0;
+  isCamOn = true;
+  isMicOn = true;
+  renderRollingCaptions([]);
+
+  ui.videoGrid.querySelectorAll('.video-tile:not(#roomEmptyHint)').forEach((el) => el.remove());
+  ui.roomEmptyHint.hidden = false;
+
+  clearVonnyStageDom();
+  ui.vonnyPip.hidden = true;
   ui.pollTurnBanner.hidden = true;
   isJoined = false;
 
   ui.joinBtn.textContent = 'Start / Join Meeting';
   ui.joinBtn.classList.remove('btn-danger');
+  ui.joinBtn.disabled = false;
   ui.displayNameInput.disabled = false;
+  ui.cameraToggleBtn.textContent = 'Cam On';
+  ui.cameraToggleBtn.classList.remove('btn-danger');
   ui.cameraToggleBtn.disabled = true;
+  ui.micToggleBtn.textContent = 'Mic On';
+  ui.micToggleBtn.classList.remove('btn-danger');
   ui.micToggleBtn.disabled = true;
+  ui.screenShareBtn.textContent = 'Share Screen';
+  ui.screenShareBtn.classList.remove('btn-danger');
   ui.screenShareBtn.disabled = true;
   ui.connectorBtn.disabled = true;
+  ui.connectorBtn.textContent = 'Add Vonny (AI Agent)';
+  ui.connectorBtn.classList.remove('btn-danger');
   ui.wakeSleepBtn.disabled = true;
   ui.addNoteBtn.disabled = true;
   ui.snapPhotoBtn.disabled = true;
@@ -555,7 +869,6 @@ ui.screenShareBtn.addEventListener('click', () => {
         ui.screenShareBtn.textContent = 'Stop Sharing';
         ui.screenShareBtn.classList.add('btn-danger');
 
-        // Tell the server's compositor this streamId is a screenshare so it gets spotlight priority
         if (screenPublisher.stream?.streamId) {
           await fetch('/api/connector/screenshare', {
             method: 'POST',
@@ -590,13 +903,26 @@ ui.connectorBtn.addEventListener('click', async () => {
         body: JSON.stringify({ sessionId: currentSessionId }),
       });
       isConnectorActive = false;
+      clearVonnyStageDom();
+      ui.vonnyPip.hidden = true;
       ui.connectorBtn.textContent = 'Add Vonny (AI Agent)';
       ui.connectorBtn.classList.remove('btn-danger');
       ui.wakeSleepBtn.disabled = true;
       updateAgentBadge('OFFLINE', 'Stopped');
       setStatus('Vonny left the meeting.');
     } else {
+      lastCaptionSeq = 0;
+      ui.vonnyPip.hidden = false;
       setStatus('Connecting Vonny via Vonage Video Connector...');
+      await fetch('/api/webmcp/tools', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: currentSessionId,
+          tools: toGeminiFunctionDeclarations(meetingTools),
+        }),
+      });
+
       const res = await fetch('/api/connector/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -604,6 +930,7 @@ ui.connectorBtn.addEventListener('click', async () => {
           sessionId: currentSessionId,
           wakeWord: ui.wakeWordInput.value.trim() || 'Hey Vonny',
           robotVoice: ui.robotVoiceToggle.checked,
+          modelPreference: selectedModelPreference,
         }),
       });
       const data = await res.json();
@@ -612,10 +939,13 @@ ui.connectorBtn.addEventListener('click', async () => {
       isConnectorActive = true;
       ui.connectorBtn.textContent = 'Remove Vonny';
       ui.connectorBtn.classList.add('btn-danger');
-      updateAgentBadge(data.state, `"${data.wakeWord}" or wave`);
-      setStatus(`Vonny joined in low-cost SLEEPING mode. Say "${data.wakeWord}" or wave to wake!`);
+      updateAgentBadge(data.state, `"${data.wakeWord}" OR WAVE`, data);
+      setStatus(
+        `Vonny joined in low-cost SLEEPING mode. Say "${data.wakeWord}" (+ request) or wave to wake!`
+      );
     }
   } catch (err) {
+    if (!isConnectorActive) ui.vonnyPip.hidden = true;
     setStatus(`Connector error: ${err.message}`, true);
   } finally {
     ui.connectorBtn.disabled = false;
@@ -624,17 +954,29 @@ ui.connectorBtn.addEventListener('click', async () => {
 
 async function pushConnectorConfig(extra = {}) {
   if (!isConnectorActive || !currentSessionId) return;
-  await fetch('/api/connector/config', {
+  const res = await fetch('/api/connector/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       sessionId: currentSessionId,
       wakeWord: ui.wakeWordInput.value.trim() || 'Hey Vonny',
       robotVoice: ui.robotVoiceToggle.checked,
+      modelPreference: selectedModelPreference,
       ...extra,
     }),
   });
+  if (res.ok) {
+    const status = await res.json();
+    updateAgentBadge(status.state, status.label, status);
+  }
 }
+
+ui.modeBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    syncModeButtons(btn.dataset.mode);
+    pushConnectorConfig({ modelPreference: selectedModelPreference });
+  });
+});
 
 ui.wakeWordInput.addEventListener('change', () => pushConnectorConfig());
 ui.robotVoiceToggle.addEventListener('change', () => pushConnectorConfig());
@@ -732,7 +1074,6 @@ function renderBoard(board) {
     // Ignore storage quota errors
   }
 
-  // Notes & Action Items
   ui.boardItemsList.innerHTML = '';
   if (!board.items || board.items.length === 0) {
     const li = document.createElement('li');
@@ -769,6 +1110,9 @@ function renderBoard(board) {
       meta.className = 'muted';
       const parts = [item.type === 'task' ? 'Task' : 'Note'];
       if (item.assignee) parts.push(`@${item.assignee}`);
+      if (item.source && item.source !== 'vonny' && item.source !== item.assignee) {
+        parts.push(`by ${item.source}`);
+      }
       meta.textContent = parts.join(' · ');
       content.appendChild(meta);
 
@@ -778,7 +1122,6 @@ function renderBoard(board) {
     }
   }
 
-  // Captured Photos
   ui.boardPhotosGrid.innerHTML = '';
   if (!board.photos || board.photos.length === 0) {
     const p = document.createElement('p');
@@ -799,14 +1142,13 @@ function renderBoard(board) {
       link.appendChild(img);
 
       const cap = document.createElement('figcaption');
-      cap.textContent = photo.caption;
+      cap.textContent = photo.capturedBy ? `${photo.caption} · ${photo.capturedBy}` : photo.caption;
       fig.appendChild(link);
       fig.appendChild(cap);
       ui.boardPhotosGrid.appendChild(fig);
     }
   }
 
-  // Timer
   if (board.timer) {
     ui.timerBox.hidden = false;
     ui.timerLabel.textContent = board.timer.label || 'Meeting Timer';
@@ -815,7 +1157,6 @@ function renderBoard(board) {
     ui.timerBox.hidden = true;
   }
 
-  // Poll Results
   if (board.poll) {
     ui.pollCard.hidden = false;
     ui.pollQuestion.textContent = board.poll.question;
@@ -853,7 +1194,6 @@ function renderBoard(board) {
 }
 
 function handlePollTurnSignal(data) {
-  // Clear spotlight rings on all participant tiles
   document.querySelectorAll('.video-tile.voting-now').forEach((el) => {
     el.classList.remove('voting-now');
   });
@@ -868,7 +1208,6 @@ function handlePollTurnSignal(data) {
   const myConnId = session?.connection?.connectionId;
   const isMyTurn = data.voterConnectionId === myConnId;
 
-  // Highlight active voter's tile
   const tile = document.querySelector(`.video-tile[data-connection-id="${data.voterConnectionId}"]`);
   if (tile) tile.classList.add('voting-now');
 
@@ -923,32 +1262,6 @@ function renderTimerTick() {
 
 setInterval(renderTimerTick, 500);
 
-// Run immediately on page load (ES module scripts are deferred until DOM is parsed)
-const meetingTools = createMeetingTools({
-  getSessionId: () => currentSessionId,
-  getUserName: () => ui.displayNameInput.value.trim() || 'Participant',
-  onCapturePhoto: capturePhotoAndUpload,
-  boardOnly: false,
-});
-
-function initWebMcp() {
-  const mcpStatus = registerWebMcpTools(meetingTools);
-  if (mcpStatus.supported) {
-    console.log('WebMCP supported:', mcpStatus);
-    ui.webmcpBadge.textContent = `WebMCP: Active (${mcpStatus.apiName})`;
-    ui.webmcpBadge.className = 'badge badge-listening';
-    ui.webmcpBanner.hidden = true;
-  } else {
-    console.log('WebMCP not supported:', mcpStatus);
-    ui.webmcpBadge.textContent = 'WebMCP: Signaling Fallback';
-    ui.webmcpBadge.className = 'badge badge-muted';
-    ui.webmcpBanner.hidden = false;
-  }
-}
-
-initWebMcp();
-
-// Clean up Vonny only if this tab is the last human participant closing out
 window.addEventListener('beforeunload', () => {
   if (isConnectorActive && currentSessionId && humanConnections.size <= 1) {
     navigator.sendBeacon(

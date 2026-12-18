@@ -37,7 +37,7 @@ const app = express();
 const port = process.env.PORT || 3000;
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' })); // Supports base64 JPEG from getImgData()
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 if (
@@ -56,7 +56,6 @@ const vonage = new Vonage({
   privateKey: process.env.VONAGE_PRIVATE_KEY,
 });
 
-// Wire server-side Vonage Signaling into connector.js
 async function broadcastSignal(sessionId, type, payload) {
   const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
   await vonage.video.sendSignal({ type, data }, sessionId);
@@ -69,7 +68,7 @@ function getPublicBaseUrl(req) {
   return `${proto}://${req.get('host')}`;
 }
 
-// 1. Create a brand-new unique routed Vonage session for a meeting
+// 1. Create a unique routed Vonage session
 app.post('/api/sessions', async (req, res) => {
   try {
     const session = await vonage.video.createSession({ mediaMode: 'routed' });
@@ -89,11 +88,13 @@ app.post('/api/sessions', async (req, res) => {
   }
 });
 
-// 2. Mint a publisher (call) or subscriber (companion board) token for an existing sessionId
+// 2. Mint a publisher (call) or subscriber (companion board) token
 app.get('/api/sessions/:sessionId/token', (req, res) => {
   const { sessionId } = req.params;
   const role = req.query.role === 'subscriber' ? 'subscriber' : 'publisher';
-  const name = String(req.query.name || (role === 'subscriber' ? 'Board Viewer' : 'Participant')).slice(0, 40);
+  const name = String(
+    req.query.name || (role === 'subscriber' ? 'Board Viewer' : 'Participant')
+  ).slice(0, 40);
 
   try {
     getOrCreateBoard(sessionId);
@@ -115,7 +116,7 @@ app.get('/api/sessions/:sessionId/token', (req, res) => {
   }
 });
 
-// 3. Generate QR code SVG pointing directly to the session's companion board
+// 3. Companion board QR SVG
 app.get('/api/sessions/:sessionId/qr', async (req, res) => {
   const { sessionId } = req.params;
   const boardUrl = `${getPublicBaseUrl(req)}/board.html?sessionId=${encodeURIComponent(sessionId)}`;
@@ -133,12 +134,12 @@ app.get('/api/sessions/:sessionId/qr', async (req, res) => {
   }
 });
 
-// 4. Hydrate current board state for late joiners & /board.html
+// 4. Hydrate board state
 app.get('/api/board/:sessionId', (req, res) => {
   res.json(getBoardSnapshot(req.params.sessionId));
 });
 
-// 5. Persist board mutations from either the call UI or /board.html and broadcast via Signal
+// 5. Persist board mutations & broadcast via Signal
 app.post('/api/board/:sessionId/action', async (req, res) => {
   const { sessionId } = req.params;
   const { tool, args = {} } = req.body;
@@ -172,7 +173,6 @@ app.post('/api/board/:sessionId/action', async (req, res) => {
         options: args.options,
       });
       result = poll;
-      // If Vonny is active in this session, trigger turn-by-turn Decisions API voting
       if (getConnectorStatus(sessionId).active) {
         setTimeout(() => runAccessiblePoll(undefined, poll), 1200);
       }
@@ -188,7 +188,7 @@ app.post('/api/board/:sessionId/action', async (req, res) => {
   }
 });
 
-// 6. Upload base64 JPEG captured via publisher.getImgData() / subscriber.getImgData()
+// 6. Upload base64 JPEG from getImgData()
 app.post('/api/uploads/:sessionId', async (req, res) => {
   const { sessionId } = req.params;
   const { imageData, caption, capturedBy } = req.body;
@@ -207,7 +207,6 @@ app.post('/api/uploads/:sessionId', async (req, res) => {
   }
 });
 
-// Serve stored board snapshots
 app.get('/api/uploads/:sessionId/:photoId', (req, res) => {
   const blob = getPhotoBlob(req.params.sessionId, req.params.photoId);
   if (!blob) return res.status(404).send('Photo not found');
@@ -218,7 +217,12 @@ app.get('/api/uploads/:sessionId/:photoId', (req, res) => {
 
 // 7. Video Connector lifecycle & live settings
 app.post('/api/connector/start', async (req, res) => {
-  const { sessionId, wakeWord = 'Hey Vonny', robotVoice = false } = req.body;
+  const {
+    sessionId,
+    wakeWord = 'Hey Vonny',
+    robotVoice = false,
+    modelPreference = 'auto',
+  } = req.body;
   if (!sessionId) return res.status(400).json({ error: 'sessionId is required' });
 
   try {
@@ -233,6 +237,7 @@ app.post('/api/connector/start', async (req, res) => {
       token: connectorToken,
       wakeWord,
       robotVoice,
+      modelPreference,
     });
 
     res.json(status);
@@ -243,8 +248,13 @@ app.post('/api/connector/start', async (req, res) => {
 });
 
 app.post('/api/connector/config', async (req, res) => {
-  const { sessionId, wakeWord, robotVoice, action } = req.body;
-  const status = await updateConnectorConfig(sessionId, { wakeWord, robotVoice, action });
+  const { sessionId, wakeWord, robotVoice, modelPreference, action } = req.body;
+  const status = await updateConnectorConfig(sessionId, {
+    wakeWord,
+    robotVoice,
+    modelPreference,
+    action,
+  });
   if (!status) return res.status(404).json({ error: 'Video Connector is not active in this session' });
   res.json(status);
 });

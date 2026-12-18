@@ -1,14 +1,14 @@
 {
   "name": "vonage-video-connector-gemini-live",
-  "version": "1.0.0",
-  "description": "Vonage Video Connector + Gemini Live + Decisions API + WebMCP Interactive Meeting Assistant",
+  "version": "1.1.0",
+  "description": "Vonage Video Connector + Gemini Live Interactions (Duplex 1 & Live 1) + Decisions API v2 + WebMCP",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node --watch server.js"
   },
   "dependencies": {
-    "@google/genai": "^3.2.0",
+    "@google/genai": "^3.11.0",
     "@vonage/server-sdk": "^3.30.1",
     "@vonage/video-connector": "latest",
     "cors": "^2.8.6",

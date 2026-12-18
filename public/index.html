@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vonny — Vonage Video Connector + Gemini Live Meeting Assistant</title>
+    <title>Vonny — Vonage Video Connector + Gemini Live Interactions</title>
     <link rel="stylesheet" href="styles.css">
     <script src="https://video.standard.vonage.com/v2/js/opentok.min.js"></script>
     <meta http-equiv="origin-trial" content="">
@@ -24,6 +24,7 @@
             <div class="brand">
                 <h1>Vonny Meeting Assistant</h1>
                 <span id="agentBadge" class="badge badge-offline">OFFLINE</span>
+                <span id="modelBadge" class="badge badge-muted" hidden>AUTO</span>
                 <span id="webmcpBadge" class="badge badge-muted">WebMCP: checking…</span>
             </div>
 
@@ -49,9 +50,17 @@
             <div class="control-group">
                 <button type="button" id="connectorBtn" disabled>Add Vonny (AI Agent)</button>
                 <button type="button" id="wakeSleepBtn" class="btn-secondary" disabled>Wake Now</button>
+
+                <!-- 3-Way Live Model Routing Selector -->
+                <div class="mode-selector" role="group" aria-label="Live model mode">
+                    <button type="button" class="mode-btn active" data-mode="auto" title="Let Gemini Decision 2 route between Duplex 1 and Live 1">Auto</button>
+                    <button type="button" class="mode-btn" data-mode="gemini-live-duplex-1" title="Force full-duplex peer brainstorming mode">Duplex 1</button>
+                    <button type="button" class="mode-btn" data-mode="gemini-live-1" title="Force turn-based structured assistant mode">Live 1</button>
+                </div>
+
                 <label class="inline-field">
                     <span>Wake word:</span>
-                    <input type="text" id="wakeWordInput" value="Hey Vonny" size="12">
+                    <input type="text" id="wakeWordInput" value="Hey Vonny" size="11">
                 </label>
                 <label class="inline-check">
                     <input type="checkbox" id="robotVoiceToggle">
@@ -72,36 +81,52 @@
             <div id="pollVoteButtons" class="btn-row"></div>
         </section>
 
-        <!-- Main Workspace: Video Stage + Meeting Board -->
+        <!-- Main Workspace: Meeting Room (with Vonny PiP) + Shared Board -->
         <main class="workspace">
             <section class="stage-column">
-                <div id="meeting-streams">
-                    <div class="vonny-card">
-                        <div class="card-header">
-                            <h2>Vonny (Video Connector)</h2>
-                            <span id="vonnySubLabel" class="muted">Not connected</span>
-                        </div>
-                        <div id="vonnyStage" class="video-tile vonny-stage">
-                            <span id="vonnyPlaceholder" class="placeholder">
-                                Click "Add Vonny (AI Agent)" after joining to stream the live Kaomoji agent.
-                            </span>
-                        </div>
+                <div class="participants-card">
+                    <div class="card-header">
+                        <h2>Meeting Room</h2>
+                        <span id="sessionIdPill" class="mono muted">No active session</span>
                     </div>
-                    <div class="participants-card">
-                        <div class="card-header">
-                            <h2>Meeting Room</h2>
-                            <span id="sessionIdPill" class="mono muted">No active session</span>
+
+                    <div class="room-viewport">
+                        <div id="videoGrid" class="participant-grid">
+                            <div id="roomEmptyHint" class="video-tile room-empty">
+                                <span class="placeholder">
+                                    Join the meeting to start your camera, then click "Add Vonny (AI Agent)".
+                                </span>
+                            </div>
                         </div>
-                        <div id="videoGrid" class="participant-grid"></div>
+
+                        <!-- Bottom-center floating PiP card for Vonny (4:3 Kaomoji stream) -->
+                        <div id="vonnyPip" class="vonny-pip" hidden>
+                            <div class="vonny-pip-header">
+                                <strong>Vonny</strong>
+                                <span id="vonnySubLabel" class="vonny-pip-label">SLEEPING</span>
+                            </div>
+                            <div id="vonnyStage" class="video-tile vonny-stage">
+                                <span id="vonnyPlaceholder" class="placeholder">Connecting Vonny…</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
+
+                <!-- 3-Row Rolling Captions (handles overlapping Duplex 1 speech) + Activity Log -->
                 <div class="transcript-card">
                     <div class="card-header">
-                        <h2>Live Activity &amp; Transcript</h2>
+                        <h2>Live Captions &amp; Activity</h2>
+                        <span id="captionModeHint" class="muted">Rolling Captions ready</span>
                     </div>
+
+                    <div id="rollingCaptions" class="rolling-captions" aria-live="polite">
+                        <div class="caption-placeholder">Live spoken captions will appear here when Vonny wakes up.</div>
+                    </div>
+
                     <div id="transcriptLog" class="transcript-log" aria-live="polite"></div>
                 </div>
             </section>
+
             <aside class="board-column">
                 <div class="board-card">
                     <div class="card-header">
@@ -187,12 +212,13 @@
 
         <div class="dialog-body">
             <section>
-                <h3>1. Wake &amp; Sleep (System 1 Decisions API)</h3>
+                <h3>1. Wake, Sleep &amp; Auto-Routing (Gemini Decision 2)</h3>
                 <ul>
-                    <li><strong>Wake Word:</strong> Say <em>"Hey Vonny"</em> (or your custom wake word) to open Gemini 4 Live.</li>
-                    <li><strong>Hand Gesture:</strong> Wave or raise an open hand clearly toward your camera.</li>
+                    <li><strong>Single-Breath Wake + Request:</strong> Say <em>"Hey Vonny, start a 2-minute timer"</em> or <em>"Hey Vonny, let's brainstorm names for our demo"</em> in one breath—Vonny captures your full sentence while waking up.</li>
+                    <li><strong>Hand Wave:</strong> Give a natural wave or hold an open hand toward the camera (sampled via a 3-frame burst every 2 seconds).</li>
+                    <li><strong>Smart Model Routing (Auto):</strong> Gemini Decision 2 routes structured commands &amp; non-English requests to <strong>Gemini Live 1</strong>, and open-ended brainstorming, pitch critique, or screenshare co-working to <strong>Gemini Live Duplex 1</strong> (full-duplex overlapping dialogue). Use the toolbar pill to force either model anytime.</li>
+                    <li><strong>Zero-Wake Quick Actions:</strong> While Vonny is asleep <code>( - _ - ) zZZ</code>, say <em>"Save this to the board"</em>, <em>"Check off [task]"</em>, or <em>"Stop the timer"</em> (without the wake word) to trigger WebMCP directly at $0 Live cost.</li>
                     <li><strong>Put to Sleep:</strong> Say <em>"Thanks"</em>, <em>"That's it for now"</em>, or <em>"Go to sleep"</em>—or stay silent for 20 seconds.</li>
-                    <li><strong>Zero-Wake Quick Actions:</strong> Even while Vonny is asleep <code>( - _ - ) zZZ</code>, try saying <em>"Save this to the board"</em> or <em>"Check off [task name]"</em>—Gemini Decisions API runs them instantly without waking Gemini Live.</li>
                 </ul>
             </section>
 
@@ -201,27 +227,27 @@
                 <ul>
                     <li><em>"Hey Vonny, add an action item for Alex to finalize the slide deck."</em></li>
                     <li><em>"Hey Vonny, what am I holding up? Add it as a sticky note and snap a photo for the board."</em></li>
-                    <li><em>"Hey Vonny, start a 2-minute brainstorm timer."</em></li>
-                    <li><em>"Hey Vonny, launch a poll: Where should we go for team lunch? Tacos, Ramen, or Pizza."</em> (Each person gets a 5s turn—speak your choice, hold up 1–3 fingers, or click.)</li>
-                    <li><em>"Hey Vonny, do some deep research on the latest WebMCP browser support and pin a summary to the board."</em> (Vonny pauses listening while researching and comes back with the answer!)</li>
+                    <li><em>"Hey Vonny, let's brainstorm three ideas for our hackathon pitch—jump in and push back on my ideas."</em> (Routes to Duplex 1!)</li>
+                    <li><em>"Hey Vonny, launch a poll: Where should we go for team lunch? Tacos, Ramen, or Pizza."</em> (Each person gets a 5s turn—speak, hold up 1–3 fingers, or click.)</li>
+                    <li><em>"Hey Vonny, do some deep research on WebMCP browser support and pin a summary to the board."</em> (Pauses room listening while researching.)</li>
                 </ul>
             </section>
 
             <section>
-                <h3>3. Registered WebMCP Tools</h3>
+                <h3>3. Registered WebMCP &amp; Agent Tools</h3>
                 <dl class="tool-list">
                     <dt><code>add_sticky_note</code></dt>
                     <dd>Adds a sticky note or assigned action item to the shared session board.</dd>
                     <dt><code>complete_action_item</code></dt>
-                    <dd>Checks off an open action item (also works while asleep via Decisions API).</dd>
+                    <dd>Checks off an open action item (also works while asleep via Decision 2).</dd>
                     <dt><code>capture_board_photo</code></dt>
                     <dd>Grabs a screenshare or camera frame via Vonage <code>getImgData()</code> and pins it to the board.</dd>
                     <dt><code>start_countdown_timer</code> / <code>stop_timer</code></dt>
                     <dd>Starts or clears a room-wide synced countdown timer.</dd>
                     <dt><code>launch_poll</code></dt>
-                    <dd>Starts an accessible turn-by-turn voice + finger-count + click poll powered by Decisions API.</dd>
-                    <dt><code>deep_research</code> / <code>go_to_sleep</code></dt>
-                    <dd>Built-in agent lifecycle tools for paused-mic research and low-cost sleep mode.</dd>
+                    <dd>Starts an accessible turn-by-turn voice + finger-count + click poll powered by Decision 2.</dd>
+                    <dt><code>deep_research</code> / <code>switch_to_duplex_mode</code> / <code>go_to_sleep</code></dt>
+                    <dd>Built-in lifecycle tools for paused-mic research, escalating into Duplex 1, and sleeping cleanly.</dd>
                 </dl>
             </section>
         </div>

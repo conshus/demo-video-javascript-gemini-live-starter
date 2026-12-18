@@ -13,6 +13,7 @@
     --success: #10b981;
     --warn: #f59e0b;
     --purple: #a855f7;
+    --cyan: #06b6d4;
     --radius: 10px;
 }
 
@@ -49,7 +50,7 @@ body {
 
 .muted {
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.875rem;
 }
 
 .notice-banner {
@@ -94,7 +95,7 @@ body {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
 }
 
 .brand h1 {
@@ -110,11 +111,12 @@ body {
 
 /* Badges */
 .badge {
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     font-weight: 700;
     padding: 3px 9px;
     border-radius: 999px;
     letter-spacing: 0.03em;
+    white-space: nowrap;
 }
 
 .badge-offline,
@@ -144,6 +146,16 @@ body {
     color: var(--purple);
 }
 
+.badge-duplex {
+    background: color-mix(in srgb, var(--purple) 22%, transparent);
+    color: var(--purple);
+}
+
+.badge-live1 {
+    background: color-mix(in srgb, var(--cyan) 22%, transparent);
+    color: var(--cyan);
+}
+
 /* Controls */
 .control-bar {
     display: flex;
@@ -168,7 +180,7 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.875rem;
+    font-size: 0.85rem;
     color: var(--muted);
 }
 
@@ -179,7 +191,7 @@ select {
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--text);
-    font-size: 0.9rem;
+    font-size: 0.875rem;
 }
 
 button {
@@ -189,7 +201,7 @@ button {
     background: var(--accent);
     color: #fff;
     font-weight: 600;
-    font-size: 0.875rem;
+    font-size: 0.85rem;
     cursor: pointer;
     transition: background 0.15s ease, opacity 0.15s ease;
 }
@@ -241,6 +253,35 @@ button:disabled {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+}
+
+/* 3-Way Segmented Live Mode Selector */
+.mode-selector {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+}
+
+.mode-btn {
+    background: transparent;
+    color: var(--muted);
+    border: none;
+    padding: 5px 10px;
+    font-size: 0.78rem;
+    border-radius: 5px;
+}
+
+.mode-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--border) 60%, transparent);
+    color: var(--text);
+}
+
+.mode-btn.active {
+    background: var(--accent);
+    color: #fff;
 }
 
 .status-line {
@@ -299,13 +340,6 @@ button:disabled {
     gap: 16px;
 }
 
-#meeting-streams {
-    position: relative;
-    /* display: flex; */
-    min-height: 300px;
-}
-
-.vonny-card,
 .participants-card,
 .transcript-card,
 .board-card {
@@ -313,20 +347,6 @@ button:disabled {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 14px;
-}
-
-.vonny-card {
-    position: absolute;
-    width: 35%;
-    left: 50%;
-    bottom: 0;
-    margin: auto;
-    transform: translate(-50%, 0);
-    z-index: 1000;
-}
-
-.participants-card {
-    min-height: 300px;
 }
 
 .card-header {
@@ -343,6 +363,11 @@ button:disabled {
     font-size: 1rem;
 }
 
+/* Meeting Room + Bottom-Center Vonny PiP */
+.room-viewport {
+    position: relative;
+}
+
 .video-tile {
     position: relative;
     background: #000;
@@ -355,10 +380,8 @@ button:disabled {
     justify-content: center;
 }
 
-.vonny-stage {
-    aspect-ratio: 4 / 3;
-    max-height: 360px;
-    width: 100%;
+.room-empty {
+    aspect-ratio: 16 / 10;
 }
 
 .video-tile.voting-now {
@@ -368,7 +391,7 @@ button:disabled {
 
 .participant-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 10px;
 }
 
@@ -389,21 +412,113 @@ button:disabled {
     font-size: 0.78rem;
 }
 
+.vonny-pip {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    width: clamp(205px, 33%, 275px);
+    z-index: 15;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
+}
+
+.vonny-pip-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 0.85rem;
+}
+
+.vonny-pip-label {
+    color: var(--muted);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vonny-stage {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: 6px;
+}
+
+@media (max-width: 600px) {
+    .vonny-pip {
+        position: static;
+        transform: none;
+        width: 100%;
+        margin-top: 10px;
+    }
+}
+
 .placeholder {
     color: #9ca3af;
     text-align: center;
-    padding: 20px;
-    font-size: 0.9rem;
+    padding: 16px;
+    font-size: 0.85rem;
 }
 
-/* Transcript */
+/* 3-Row Rolling Captions + Activity Log */
+.rolling-captions {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    min-height: 78px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+}
+
+.caption-placeholder {
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-style: italic;
+}
+
+.caption-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.92rem;
+}
+
+.caption-speaker {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.caption-user .caption-speaker {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    color: var(--accent);
+}
+
+.caption-model .caption-speaker {
+    background: color-mix(in srgb, var(--purple) 20%, transparent);
+    color: var(--purple);
+}
+
 .transcript-log {
     background: var(--surface-2);
     border-radius: 8px;
     padding: 10px;
-    height: 170px;
+    height: 145px;
     overflow-y: auto;
-    font-size: 0.86rem;
+    font-size: 0.84rem;
 }
 
 .transcript-entry {
@@ -485,7 +600,7 @@ button:disabled {
 .board-section h2,
 .board-section h3 {
     margin: 0 0 8px;
-    font-size: 0.92rem;
+    font-size: 0.85rem;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -542,7 +657,8 @@ button:disabled {
 }
 
 .photos-grid .empty-state {
-    grid-column: 1 / -1; margin: 0;
+    grid-column: 1 / -1;
+    margin: 0;
 }
 
 .photo-card {

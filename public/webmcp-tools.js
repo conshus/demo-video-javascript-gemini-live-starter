@@ -1,6 +1,7 @@
 /**
  * Builds the meeting assistant WebMCP tool definitions.
- * Both Chrome WebMCP (`document.modelContext`) and Gemini 4 Live share these exact schemas.
+ * Chrome WebMCP (`document.modelContext`) and Live Interactions (`gemini-live-1` / `gemini-live-duplex-1`)
+ * share these exact JSON Schemas.
  */
 export function createMeetingTools({
   sessionId = null,
@@ -14,6 +15,7 @@ export function createMeetingTools({
     if (!activeSessionId) {
       return { ok: false, error: 'Join or start a meeting before running board tools.' };
     }
+
     const res = await fetch(`/api/board/${encodeURIComponent(activeSessionId)}/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -86,12 +88,14 @@ export function createMeetingTools({
           properties: {
             caption: {
               type: 'string',
-              description: 'Short label describing what is being captured (e.g., "Whiteboard diagram", "Architecture slide").',
+              description:
+                'Short label describing what is being captured (e.g., "Whiteboard diagram", "Architecture slide").',
             },
             target: {
               type: 'string',
               enum: ['auto', 'screenshare', 'camera'],
-              description: 'Prefer screenshare, camera, or auto (screenshare if active, else camera).',
+              description:
+                'Prefer screenshare, camera, or auto (screenshare if active, else camera).',
             },
           },
         },
@@ -104,7 +108,8 @@ export function createMeetingTools({
       },
       {
         name: 'start_countdown_timer',
-        description: 'Start a visible countdown timer synced across the video call and companion boards.',
+        description:
+          'Start a visible countdown timer synced across the video call and companion boards.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -197,36 +202,13 @@ export function registerWebMcpTools(tools) {
 }
 
 /**
- * Converts standard lowercase JSON Schema tool definitions into Gemini Live
- * `functionDeclarations` (uppercase Schema type enums).
+ * Exports standard lowercase JSON Schema tool definitions for the Live Interactions API backend.
  */
-function convertSchemaForGemini(schema) {
-  if (!schema || typeof schema !== 'object') return undefined;
-  const out = {};
-
-  if (schema.type) out.type = String(schema.type).toUpperCase();
-  if (schema.description) out.description = schema.description;
-  if (schema.enum) out.enum = schema.enum;
-  if (schema.required) out.required = schema.required;
-
-  if (schema.properties) {
-    out.properties = {};
-    for (const [key, prop] of Object.entries(schema.properties)) {
-      out.properties[key] = convertSchemaForGemini(prop);
-    }
-  }
-  if (schema.items) {
-    out.items = convertSchemaForGemini(schema.items);
-  }
-
-  return out;
-}
-
 export function toGeminiFunctionDeclarations(tools) {
   return tools.map((tool) => ({
     name: tool.name,
     description: tool.description,
-    parameters: convertSchemaForGemini(tool.inputSchema),
+    parameters: tool.inputSchema,
   }));
 }
 
@@ -237,7 +219,7 @@ export function buildRecapMarkdown(board, origin = window.location.origin) {
   const lines = [];
   const exportedAt = new Date().toLocaleString();
 
-  lines.push(`# Meeting Recap`);
+  lines.push('# Meeting Recap');
   lines.push('');
   lines.push(`- **Session ID:** \`${board.sessionId || 'unknown'}\``);
   lines.push(`- **Exported:** ${exportedAt}`);
@@ -248,7 +230,7 @@ export function buildRecapMarkdown(board, origin = window.location.origin) {
   const doneTasks = items.filter((i) => i.type === 'task' && i.completed);
   const notes = items.filter((i) => i.type !== 'task');
 
-  lines.push(`## Action Items`);
+  lines.push('## Action Items');
   if (openTasks.length === 0 && doneTasks.length === 0) {
     lines.push('_No action items recorded._');
   } else {
@@ -263,7 +245,7 @@ export function buildRecapMarkdown(board, origin = window.location.origin) {
   }
   lines.push('');
 
-  lines.push(`## Sticky Notes & Decisions`);
+  lines.push('## Sticky Notes & Decisions');
   if (notes.length === 0) {
     lines.push('_No sticky notes recorded._');
   } else {
@@ -281,14 +263,16 @@ export function buildRecapMarkdown(board, origin = window.location.origin) {
   }
 
   if (allPolls.length > 0) {
-    lines.push(`## Polls`);
+    lines.push('## Polls');
     for (const poll of allPolls) {
       lines.push(`### ${poll.question}`);
       const votes = Object.values(poll.votes || {});
       poll.options.forEach((opt, idx) => {
         const voters = votes.filter((v) => v.optionIndex === idx).map((v) => v.name);
         const who = voters.length ? ` (${voters.join(', ')})` : '';
-        lines.push(`- **${idx + 1}. ${opt}:** ${voters.length} vote${voters.length === 1 ? '' : 's'}${who}`);
+        lines.push(
+          `- **${idx + 1}. ${opt}:** ${voters.length} vote${voters.length === 1 ? '' : 's'}${who}`
+        );
       });
       lines.push('');
     }
@@ -296,7 +280,7 @@ export function buildRecapMarkdown(board, origin = window.location.origin) {
 
   const photos = board.photos || [];
   if (photos.length > 0) {
-    lines.push(`## Captured Board Snapshots`);
+    lines.push('## Captured Board Snapshots');
     for (const p of photos) {
       const fullUrl = p.url.startsWith('http') ? p.url : `${origin}${p.url}`;
       lines.push(`- **${p.caption}** (captured by ${p.capturedBy}): ${fullUrl}`);
